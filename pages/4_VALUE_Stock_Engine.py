@@ -675,8 +675,20 @@ with tabs[3]:
             st.dataframe(table, hide_index=True, use_container_width=True)
             st.caption("Index-only score uses normalized 10/25/30/15 weights for 1/3/6/12M RS. RS is return difference in percentage points. Breadth is shown separately because industry groups and index constituents differ. Weights and thresholds are not backtested.")
             m = st.selectbox("Comparison period (months)",[1,3,6,12],index=2,key="index_compare_period")
-            if m in anchors:
-                base = anchors[m]
+            mode = st.radio("Chart baseline", ["Rolling calendar period", "Custom trading session"], horizontal=True, key="index_baseline_mode")
+            base = anchors.get(m)
+            if mode == "Custom trading session":
+                chosen = st.date_input("TradingView baseline session (closing price)", value=(base if base is not None else bm.index[0]).date(), min_value=bm.index[0].date(), max_value=asof.date(), key="index_custom_baseline")
+                eligible = bm.index[bm.index <= pd.Timestamp(chosen)]
+                base = eligible[-1] if len(eligible) else None
+            if base is not None:
+                st.caption(f"Chart baseline: {base:%Y-%m-%d} close | End: {asof:%Y-%m-%d} close")
+                audit = []
+                for name,c in series.items():
+                    if base in c.index and asof in c.index and c.loc[base]>0:
+                        audit.append({"Index":name,"Baseline Close":c.loc[base],"Latest Close":c.loc[asof],"Return %":100*(c.loc[asof]/c.loc[base]-1)})
+                st.dataframe(pd.DataFrame(audit),hide_index=True,use_container_width=True)
+                st.caption("Compare these closing prices and dates with TradingView. A visible chart percentage may use a different baseline; matching is not assumed.")
                 fig = go.Figure()
                 for name,c in series.items():
                     if base in c.index and asof in c.index and c.loc[base]>0:
