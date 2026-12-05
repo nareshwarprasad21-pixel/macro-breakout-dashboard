@@ -530,7 +530,7 @@ with tabs[0]:
         m1,m2,m3,m4=st.columns(4)
         m1.metric("Stocks scanned",len(ranking))
         m2.metric("B-Factor matches",int((ranking["B Factor Score"]>0).sum()))
-        m3.metric("Sector leaders",int((leaders["Leader Status"]=="LEADER").sum()) if not leaders.empty else 0)
+        m3.metric("Scan industry leaders",int((leaders["Leader Status"]=="LEADER").sum()) if not leaders.empty else 0)
         m4.metric("P Factor covered",f"{ranking['P Factor Score'].notna().sum()}/{len(ranking)}")
 
         a,b=st.columns([2,1])
@@ -617,14 +617,102 @@ with tabs[2]:
                 st.plotly_chart(fig,use_container_width=True)
 
 with tabs[3]:
-    st.subheader("🏆 Leader — sector vs NIFTY 50 and among all sectors")
+    st.subheader("🏆 Actual NIFTY sector index leadership")
+    st.caption("Yahoo Finance price indices; identical trading dates for benchmark and sectors. Missing feeds are not replaced by stock medians.")
+    indices = {"NIFTY 50":"^NSEI", "NIFTY IT":"^CNXIT", "NIFTY Pharma":"^CNXPHARMA",
+               "NIFTY Realty":"^CNXREALTY", "NIFTY PSU Bank":"^CNXPSUBANK",
+               "NIFTY Bank":"^NSEBANK", "NIFTY Auto":"^CNXAUTO", "NIFTY FMCG":"^CNXFMCG",
+               "NIFTY Metal":"^CNXMETAL", "NIFTY Energy":"^CNXENERGY",
+               "NIFTY Media":"^CNXMEDIA", "NIFTY Infrastructure":"^CNXINFRA",
+               "NIFTY Services":"^CNXSERVICE", "NIFTY Healthcare":"NIFTY_HEALTHCARE.NS",
+               "NIFTY Private Bank":"NIFTY_PVT_BANK.NS", "NIFTY Financial Services":"NIFTY_FIN_SERVICE.NS"}
+    if st.button("Refresh sector index data", key="refresh_sector_index"):
+        download_prices.clear()
+    try:
+        raw_index = download_prices(list(indices.values()), period="2y", interval="1d")
+        series = {}
+        for name, ticker in indices.items():
+            frame = extract_one(raw_index, ticker, len(indices))
+            if not frame.empty and "Close" in frame:
+                c = pd.to_numeric(frame["Close"], errors="coerce").dropna()
+                c.index = pd.to_datetime(c.index).tz_localize(None).normalize()
+                series[name] = c[~c.index.duplicated(keep="last")].sort_index()
+        bm = series.get("NIFTY 50", pd.Series(dtype=float))
+        if bm.empty:
+            st.warning("NIFTY 50 feed unavailable; relative rankings withheld.")
+        else:
+            asof = bm.index[-1]
+            anchors = {m: bm.index[bm.index <= asof-pd.DateOffset(months=m)][-1]
+                       for m in (1,3,6,12) if any(bm.index <= asof-pd.DateOffset(months=m))}
+            st.caption(f"Latest benchmark session: {asof:%Y-%m-%d} | Retrieved/cache refresh interval: 20 minutes")
+            st.write("Return baseline dates:", {f"{m}M":str(d.date()) for m,d in anchors.items()})
+            rows = []
+            for name in indices:
+                c = series.get(name, pd.Series(dtype=float))
+                row = {"Index":name}
+                for m in (1,3,6,12):
+                    d = anchors.get(m)
+                    valid = d is not None and d in c.index and asof in c.index and c.loc[d]>0
+                    ret = (c.loc[asof]/c.loc[d]-1)*100 if valid else np.nan
+                    row[f"{m}M Return %"] = ret
+                    row[f"{m}M RS (pp)"] = ret-(bm.loc[asof]/bm.loc[d]-1)*100 if valid else np.nan
+                vals = [row[f"{m}M RS (pp)"] for m in (1,3,6,12)]
+                if all(pd.notna(v) for v in vals):
+                    a,b,c6,d12 = vals
+                    row["Index Score"] = float(sum(w*(50+50*np.tanh(v/20)) for w,v in zip((.10,.25,.30,.15),vals))/.80)
+                    row["Status"] = ("CONFIRMED LEADER" if b>0 and c6>0 and d12>0 else
+                                     "EMERGING LEADER" if a>0 and b>0 else
+                                     "WEAKENING" if c6>0 or d12>0 else "LAGGARD")
+                else:
+                    row["Index Score"] = np.nan
+                    row["Status"] = "DATA UNAVAILABLE"
+                rows.append(row)
+            table = pd.DataFrame(rows)
+            bench = table[table["Index"]=="NIFTY 50"]
+            st.dataframe(bench[["Index"]+[f"{m}M Return %" for m in (1,3,6,12)]], hide_index=True, use_container_width=True)
+            table = table[table["Index"]!="NIFTY 50"].sort_values("Index Score",ascending=False)
+            table["Rank"] = table["Index Score"].rank(ascending=False,method="min").astype("Int64")
+            st.dataframe(table, hide_index=True, use_container_width=True)
+            st.caption("Index-only score uses normalized 10/25/30/15 weights for 1/3/6/12M RS. RS is return difference in percentage points. Breadth is shown separately because industry groups and index constituents differ. Weights and thresholds are not backtested.")
+            m = st.selectbox("Comparison period (months)",[1,3,6,12],index=2,key="index_compare_period")
+            if m in anchors:
+                base = anchors[m]
+                fig = go.Figure()
+                for name,c in series.items():
+                    if base in c.index and asof in c.index and c.loc[base]>0:
+                        aligned = c.reindex(bm.loc[base:asof].index)
+                        fig.add_scatter(x=aligned.index,y=(aligned/c.loc[base]-1)*100,name=name,mode="lines")
+                fig.update_layout(yaxis_title="Return %",height=500)
+                st.plotly_chart(fig,use_container_width=True)
+    except Exception as exc:
+        st.warning(f"Index data unavailable: {exc}")
+
+    st.subheader("Internal industry strength — scanned stocks")
     leaders=st.session_state.get("value_leaders",pd.DataFrame())
-    if leaders.empty:
-        st.info("Run VALUE Finder first. Leader ranking is calculated from the same scanned universe.")
+    scan=st.session_state.get("value_scan",pd.DataFrame())
+    weeklies=st.session_state.get("value_weeklies",{})
+    if leaders.empty or scan.empty:
+        st.info("Run VALUE Finder first. Select all 500 stocks without an industry filter for broad universe coverage.")
     else:
-        st.dataframe(leaders,use_container_width=True,hide_index=True,
-            column_config={"Leader Score":st.column_config.ProgressColumn(min_value=0,max_value=100,format="%.0f")})
-        st.caption("Leader Score uses median 6M and 12M sector returns relative to NIFTY 50. Sector Rank compares every evaluated sector with the others.")
+        breadth=[]
+        for ind,g in scan.groupby("Industry"):
+            flags=[]; near=[]; breaks=0
+            for sym in g["Symbol"]:
+                d=weeklies.get(sym+".NS",pd.DataFrame())
+                if d.empty or "Close" not in d: continue
+                c=pd.to_numeric(d["Close"],errors="coerce").dropna()
+                if len(c)>=30: flags.append(c.iloc[-1]>c.tail(30).mean())
+                if len(c) and "High" in d and pd.notna(d["High"].max()) and d["High"].max()>0:
+                    near.append(c.iloc[-1]>=.90*d["High"].max())
+            breaks=int((g["B Factor Score"]>0).sum())
+            breadth.append({"Industry":ind,"Scanned Stocks":len(g),"SMA Coverage":len(flags),
+                            "Above Weekly 30 SMA %":100*np.mean(flags) if flags else np.nan,
+                            "Within 10% of history high %":100*np.mean(near) if near else np.nan,
+                            "B Factor Matches":breaks})
+        internal=leaders.merge(pd.DataFrame(breadth),on="Industry",how="left")
+        internal=internal.rename(columns={"6M Return %":"Median 6M Return %","12M Return %":"Median 12M Return %","Sector Rank":"Scan Industry Rank"})
+        st.dataframe(internal,hide_index=True,use_container_width=True)
+        st.caption("Only the selected scan universe is represented. History high depends on chosen price history; it is not necessarily lifetime ATH. Existing VALUE candidate score continues to use the internal industry score, not index rank.")
 
 with tabs[4]:
     st.subheader("🌍 Macro Support")
