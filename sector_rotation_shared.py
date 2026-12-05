@@ -251,6 +251,17 @@ def render_rotation():
         st.caption(f"Common weekly closing session: {close.index[-1]:%d %b %Y}. Yahoo price data; current week may be partial. Defence Basket is a proxy, not an official index.")
         st.dataframe(scores.round(2),hide_index=True,use_container_width=True)
         st.caption("RS = sector return minus NIFTY return (percentage points). Score weights 20/30/30/20 for 4/13/26/52 weeks. Missing endpoints are not filled. Status uses ratio vs 30-week SMA and 4-week ratio momentum; heuristic, not backtested.")
+        st.markdown("### How to read sector rotation / Sector की स्थिति कैसे समझें")
+        st.markdown("""
+| Status | RS Ratio vs Weekly 30 SMA | 4W Ratio Momentum | Meaning |
+|---|---|---|---|
+| 🟢 LEADING | Above | Positive | NIFTY के मुकाबले मजबूत और momentum सकारात्मक |
+| 🔵 IMPROVING | Below | Positive | अभी SMA के नीचे, लेकिन relative strength सुधर रही है |
+| 🟠 WEAKENING | Above | Negative or zero | अभी SMA के ऊपर, लेकिन momentum कमजोर है |
+| 🔴 LAGGING | Below or equal | Negative or zero | Relative strength कमजोर है |
+| DATA UNAVAILABLE | — | — | पर्याप्त data नहीं है |
+""")
+        st.caption("RS Ratio = Sector Index / NIFTY 50. Positive 4W momentum means the ratio has risen over four weeks. At exactly the 30 SMA, the engine uses the below-or-equal branch.")
         st.subheader("Improving → Leading transitions")
         st.dataframe(scores.loc[scores["New Leader"],["Sector","Previous Status","Status","Acceleration","RS Score"]],hide_index=True,use_container_width=True)
         valid=scores.dropna(subset=["RS vs 30 SMA %","4W Ratio Momentum %"])
@@ -264,7 +275,19 @@ def render_rotation():
         if not available: return
         chosen=st.selectbox("Weekly RS ratio + 30 SMA",available,key="shared_ratio")
         ratio=close[SECTORS[chosen]]/close[BENCHMARK]
+        current=metrics(close,SECTORS[chosen])
+        status=current["Status"]
+        icons={"LEADING":"🟢","IMPROVING":"🔵","WEAKENING":"🟠","LAGGING":"🔴","DATA UNAVAILABLE":"⚪"}
+        explanations={"LEADING":"RS ratio 30 SMA के ऊपर है और 4W momentum positive है।","IMPROVING":"RS ratio 30 SMA के नीचे या बराबर है, लेकिन 4W momentum positive है।","WEAKENING":"RS ratio 30 SMA के ऊपर है, लेकिन 4W momentum negative या zero है।","LAGGING":"RS ratio 30 SMA के नीचे या बराबर है और 4W momentum negative या zero है।","DATA UNAVAILABLE":"पर्याप्त aligned data उपलब्ध नहीं है।"}
+        c1,c2,c3=st.columns(3)
+        c1.metric("Current sector status",icons[status]+" "+status)
+        c2.metric("RS vs 30 SMA",f'{current["RS vs 30 SMA %"]:+.2f}%' if pd.notna(current["RS vs 30 SMA %"]) else "N/A")
+        c3.metric("4W Ratio Momentum",f'{current["4W Ratio Momentum %"]:+.2f}%' if pd.notna(current["4W Ratio Momentum %"]) else "N/A")
+        st.info(f"{chosen}: {explanations[status]}")
+        if current["New Leader"]:
+            st.success("New Leader: पिछले सप्ताह IMPROVING से इस सप्ताह LEADING में आया है।")
         st.line_chart(pd.DataFrame({"RS ratio":ratio,"30 SMA":ratio.rolling(30).mean()}))
+        st.caption("RS ratio line का SMA से ऊपर या नीचे होना strength बताता है; 4W momentum दिशा बताता है। केवल crossover से Leading की पुष्टि नहीं होती।")
         weeks=st.selectbox("Comparison weeks",[4,13,26,52],index=2,key="shared_period")
         start=st.date_input("Comparison baseline (weekly close on or before date)",value=close.index[-1-weeks].date(),min_value=close.index[0].date(),max_value=close.index[-1].date(),key=f"shared_base_{weeks}")
         window=close.loc[close.index>=close.index[close.index<=pd.Timestamp(start)][-1]]
