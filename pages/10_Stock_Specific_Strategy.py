@@ -7,8 +7,11 @@ capital=st.number_input("Portfolio capital",min_value=1.0,value=50000.0)
 risk=st.number_input("Portfolio risk per trade (%)",min_value=0.01,max_value=100.0,value=1.0)
 tol=st.number_input("Support tolerance (%)",min_value=0.0,value=0.5)/100
 cip_tol=st.number_input("SMA to CIP support tolerance (%)",min_value=0.0,value=0.5)/100
-tata=st.text_input("Tata Motors NSE symbol (verify listing)",value="")
-apollo=st.selectbox("Apollo symbol",["Select","APOLLOHOSP","APOLLOTYRE","APLAPOLLO"])
+tata_pv=st.text_input("Tata Motors Passenger Vehicles NSE symbol",value="TMPV")
+tata_cv=st.text_input("Tata Motors Commercial Vehicles NSE symbol",value="TMCV")
+apollo="APOLLOTYRE"
+cip_min=st.number_input("Minimum CIP resistance candles",min_value=1,max_value=20,value=1)
+cip_max=st.number_input("Maximum CIP resistance candles",min_value=int(cip_min),max_value=20,value=20)
 cross_tf=st.selectbox("HAL / Indian Hotels timeframe",["D","W","Both"])
 bb_n=st.number_input("Bollinger period",min_value=2,value=20)
 bb_k=st.number_input("Bollinger deviations",min_value=0.1,value=2.0)
@@ -18,10 +21,11 @@ rules=[("ZEEL","D",30,"SMA"),("TATASTEEL","D",30,"CIP"),("TITAN","D",55,"SMA"),(
 rules += [(s,"W",89,"Channel") for s in ["ASIANPAINT","KOTAKBANK","GRASIM","TCS","TATACONSUM"]]
 rules += [(s,t,5,"Cross") for s in ["HAL","INDHOTEL"] for t in (["D","W"] if cross_tf=="Both" else [cross_tf])]
 rules += [("RELIANCE","W",bb_n,"BB exit"),("BHARTIARTL","W",bb_n,"BB exit"),("BHARTIARTL","D",bb_n,"BB exit"),("ATUL","W",bb_n,"BB")]
-if tata.strip(): rules += [(tata.strip().upper(),t,44,"SMA") for t in ["D","W"]]
-if apollo!="Select": rules += [(apollo,"W",bb_n,"BB")]
+rules += [(s.strip().upper(),t,44,"SMA") for s in dict.fromkeys([tata_pv,tata_cv]) if s.strip() for t in ["D","W"]]
+rules += [(apollo,"W",bb_n,"BB")]
 rules += [(s,"75m",30,"CIP") for s in sorted(set(x[0] for x in rules))]
 master=pd.DataFrame(rules,columns=["Symbol","TF","Period","Strategy"])
+st.caption("Cross strategy: confirmed bullish crossover on an earlier candle, then green support on 5 or 10 SMA while 5 SMA remains above 10 SMA.")
 st.dataframe(master)
 @st.cache_data(ttl=900)
 def load(symbol,tf):
@@ -52,17 +56,24 @@ def signals(d,n,kind):
     sell=pd.Series(False,index=d.index)
     cip=sell.copy()
     if kind=="CIP":
-        resistance=h.shift(1).rolling(20).max()
-        breakout=(c>resistance)&(c.shift()<=resistance)
-        level=resistance.where(breakout).ffill().shift()
-        cip=buy&touch(level)&((a-level).abs()/level<=cip_tol)
+        for window in range(int(cip_min),int(cip_max)+1):
+            resistance=h.shift(1).rolling(window).max()
+            breakout=(c>resistance)&(c.shift()<=resistance)
+            level=resistance.where(breakout).ffill().shift()
+            # Invalidate a broken support until another breakout occurs.
+            epoch=breakout.shift(1,fill_value=False).cumsum()
+            broken=(c<level*(1-tol)).groupby(epoch).cummax()
+            cip |= buy&touch(level)&((a-level).abs()/level<=cip_tol)&~broken
     elif kind=="Channel":
         upper=h.rolling(n).mean(); lower=l.rolling(n).mean()
         buy=green&(touch(upper)|touch(lower)|((l>=lower)&(l<=upper)&(c>=lower)))
         a=upper
     elif kind=="Cross":
         b=c.rolling(10).mean()
-        buy=green&touch(a)&(a>b)&(a>a.shift())
+        cross=(a>b)&(a.shift(1)<=b.shift(1))
+        regime=(a<=b).cumsum()
+        crossed=cross.groupby(regime).cummax()
+        buy=green&(touch(a)|touch(b))&(a>b)&crossed.shift(1,fill_value=False)&crossed
     elif kind.startswith("BB"):
         sd=c.rolling(n).std(ddof=0)
         upper=a+bb_k*sd; a=a-bb_k*sd
@@ -112,4 +123,4 @@ if st.button("Run scanner and backtest"):
             rows.append({"Stock":s,"TF":tf,"Strategy":kind,"Status":"Data unavailable: "+str(exc)})
     st.dataframe(pd.DataFrame(rows))
     st.dataframe(pd.DataFrame(history))
-    st.caption("CIP approximation: breakout above prior 20-bar high, retest near rising SMA. 75-minute history limited by provider. Live quantities indicative; recalculate using actual entry. Stop first if both stop and target touched in same candle.")
+    st.caption("CIP approximation: breakout above prior 1–20 bar highs (adjustable), retest near rising SMA; invalidated on close below support tolerance. 75-minute history limited by provider. Live quantities indicative; recalculate using actual entry. Stop first if both stop and target touched in same candle.")
