@@ -4,12 +4,17 @@ import streamlit as st
 def render_sma_page(load_nifty500, download_prices, extract_one):
     st.title("30 / 200 SMA Daily Support Scanner")
     st.caption("NIFTY 500 | Completed daily candles | Rising SMA | Bullish support")
-    periods = st.multiselect("SMA", [30, 200], default=[30, 200])
+    def reset_settings():
+        st.session_state.update({"sma_periods_reset": [30, 200], "strict_sma_slope_v2": 20, "sma_near_reset": 0.5, "sma_depth_reset": 8.0, "sma_patterns_reset": ["King", "Hammer", "Normal green"]})
+        st.session_state.pop("sma_scan_result_strict_v2", None)
+
+    st.button("Reset to default settings", on_click=reset_settings)
+    periods = st.multiselect("SMA", [30, 200], default=[30, 200], key="sma_periods_reset")
     slope = st.slider("Consecutive rising SMA sessions", 5, 60, 20, key="strict_sma_slope_v2")
     st.caption("Strict trend: SMA must rise every session for the selected period; flat or falling days invalidate the setup.")
-    near = st.slider("Maximum low above SMA (%)", 0.0, 3.0, 0.5, 0.1)
-    depth = st.slider("Maximum wick penetration below SMA (%)", 0.0, 15.0, 8.0, 0.5)
-    patterns = st.multiselect("Candle type", ["King", "Hammer", "Normal green"], default=["King", "Hammer", "Normal green"])
+    near = st.slider("Maximum low above SMA (%)", 0.0, 3.0, 0.5, 0.1, key="sma_near_reset")
+    depth = st.slider("Maximum wick penetration below SMA (%)", 0.0, 15.0, 8.0, 0.5, key="sma_depth_reset")
+    patterns = st.multiselect("Candle type", ["King", "Hammer", "Normal green"], default=["King", "Hammer", "Normal green"], key="sma_patterns_reset")
     st.caption("King: body >= 70% of range. Hammer: lower wick >= 2x body, upper wick <= body. Other bullish candles: normal. Prior close must be above prior SMA.")
     if st.button("Scan NIFTY 500", type="primary"):
         rows, missing, valid = [], [], 0
