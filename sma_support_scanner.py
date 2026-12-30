@@ -5,7 +5,8 @@ def render_sma_page(load_nifty500, download_prices, extract_one):
     st.title("30 / 200 SMA Daily Support Scanner")
     st.caption("NIFTY 500 | Completed daily candles | Rising SMA | Bullish support")
     periods = st.multiselect("SMA", [30, 200], default=[30, 200])
-    slope = st.slider("Rising SMA lookback (sessions)", 1, 20, 5)
+    slope = st.slider("Consecutive rising SMA sessions", 5, 60, 20, key="strict_sma_slope_v2")
+    st.caption("Strict trend: SMA must rise every session for the selected period; flat or falling days invalidate the setup.")
     near = st.slider("Maximum low above SMA (%)", 0.0, 3.0, 0.5, 0.1)
     depth = st.slider("Maximum wick penetration below SMA (%)", 0.0, 15.0, 8.0, 0.5)
     patterns = st.multiselect("Candle type", ["King", "Hammer", "Normal green"], default=["King", "Hammer", "Normal green"])
@@ -49,15 +50,16 @@ def render_sma_page(load_nifty500, download_prices, extract_one):
                 for n in periods:
                     ma = d.Close.rolling(n).mean()
                     m, old = float(ma.iloc[-1]), float(ma.iloc[-1-slope])
-                    if m > old and c > m and d.Close.iloc[-2] >= ma.iloc[-2] and -depth <= (l/m-1)*100 <= near:
+                    rising = bool(ma.diff().iloc[-slope:].gt(0).all())
+                    if rising and c > m and d.Close.iloc[-2] >= ma.iloc[-2] and -depth <= (l/m-1)*100 <= near:
                         symbol = ticker.removesuffix(".NS")
-                        rows.append({"Symbol":symbol,"Date":str(latest),"SMA":n,"Close":round(c,2),"SMA value":round(m,2),"Low":l,"Low vs SMA %":round((l/m-1)*100,2),"Slope %":round((m/old-1)*100,2),"Candle":pattern,"Chart":"https://www.tradingview.com/chart/?symbol=NSE%3A"+symbol})
-            st.session_state["sma_scan_result"] = (pd.DataFrame(rows), valid, missing, latest, len(tickers))
+                        rows.append({"Symbol":symbol,"Date":str(latest),"SMA":n,"Close":round(c,2),"SMA value":round(m,2),"Low":l,"Low vs SMA %":round((l/m-1)*100,2),"Slope %":round((m/old-1)*100,2),"Consecutive rising sessions":slope,"Candle":pattern,"Chart":"https://www.tradingview.com/chart/?symbol=NSE%3A"+symbol})
+            st.session_state["sma_scan_result_strict_v2"] = (pd.DataFrame(rows), valid, missing, latest, len(tickers))
         except Exception as exc:
             st.error(f"Scan failed: {exc}")
             return
-    if "sma_scan_result" in st.session_state:
-        result, valid, missing, latest, total = st.session_state["sma_scan_result"]
+    if "sma_scan_result_strict_v2" in st.session_state:
+        result, valid, missing, latest, total = st.session_state["sma_scan_result_strict_v2"]
         st.write(f"Last scan: {latest} | Valid stocks: {valid}/{total} | Missing or stale: {len(missing)}")
         st.caption("Yahoo Finance data may be delayed or incomplete. Latest available session may not be today's session. Results reflect settings at last scan.")
         if missing:
