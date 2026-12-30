@@ -15,6 +15,7 @@ import yfinance as yf
 from graham import fetch_graham_data
 from acac_scanner import render_acac_page
 from abc_scanner import render_abc_page
+from sma_support_scanner import render_sma_page
 from policy_stock_map import render_policy_stock_mapping
 from ui_polish import apply_professional_ui
 from macro_common import completed_monthly_bars, score_macro
@@ -1514,7 +1515,15 @@ with st.sidebar:
         st.session_state["app_page"] = "abc"
         st.rerun()
 
+    if st.button("📈 30 / 200 SMA Support", use_container_width=True, type="primary" if st.session_state["app_page"] == "sma_support" else "secondary"):
+        st.session_state["app_page"] = "sma_support"
+        st.rerun()
+
     st.divider()
+
+if st.session_state["app_page"] == "sma_support":
+    render_sma_page(load_nifty500, download_prices, extract_one)
+    st.stop()
 
 if st.session_state["app_page"] == "value_migration":
     render_value_migration_page()
